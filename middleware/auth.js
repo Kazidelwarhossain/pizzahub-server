@@ -18,12 +18,16 @@ export const createAuthMiddleware = (db) => {
         return res.status(403).send({ message: "Your account is blocked" });
       }
 
+            const isPremium =
+        user.subscriptionPlan === "premium" &&
+        (!user.subscriptionExpiresAt || new Date(user.subscriptionExpiresAt) > new Date());
+
       req.user = {
         id: user._id.toString(),
         email: user.email,
         name: user.name,
         role: user.role || "customer",
-        plan: user.subscriptionPlan || "free",
+        plan: isPremium ? "premium" : "free",
       };
       next();
     } catch {
