@@ -698,8 +698,6 @@ app.post("/vendor/subscription/cancel", ...vendorOnly, async (req, res) => {
   }
 });
 if (process.env.NODE_ENV !== "production") 
-  
-  
   {
   app.listen(port, () => console.log(`Server on port ${port}`));
 }
