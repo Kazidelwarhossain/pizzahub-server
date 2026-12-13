@@ -4,12 +4,14 @@ import cors from "cors";
 import { ObjectId } from "mongodb";
 import { connectToMongoDB } from "./db.js";
 import { createAuthMiddleware } from "./middleware/auth.js";
+import Stripe from "stripe";
+import { registerStripeWebhook } from "./routes/stripeWebhook.js";
 
 const app = express();
 const port = process.env.PORT || 8000;
 
 app.use(cors());
-app.use(express.json());
+
 
 const db = await connectToMongoDB();
 const { verifyToken, requireRole } = createAuthMiddleware(db);
@@ -18,6 +20,9 @@ const menuItems = db.collection("menuitems");
 const orders = db.collection("orders");
 const users = db.collection("user");
 const transactions = db.collection("transactions");
+const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
+registerStripeWebhook(app, { stripe, users, transactions });
+app.use(express.json());
 
 const vendorOnly = [verifyToken, requireRole("vendor")];
 const customerOnly = [verifyToken, requireRole("customer")];
@@ -618,7 +623,84 @@ app.get("/admin/transactions", ...adminOnly, async (req, res) => {
   }
 });
 
-if (process.env.NODE_ENV !== "production") {
+
+// ================= Subscription =================
+const PREMIUM_PRICE_CENTS = 999; // $9.99 প্রতি মাস
+
+// বর্তমান প্ল্যান (Success পেজ এটা দেখে, ফ্রন্টএন্ডের redirect দেখে নয়)
+app.get("/vendor/subscription", ...vendorOnly, async (req, res) => {
+  const u = await users.findOne(
+    { _id: new ObjectId(req.user.id) },
+    { projection: { subscriptionExpiresAt: 1, stripeSubscriptionId: 1 } }
+  );
+  res.send({
+    plan: req.user.plan,
+    expiresAt: u?.subscriptionExpiresAt || null,
+    canCancel: !!u?.stripeSubscriptionId,
+  });
+});
+
+// Checkout Session তৈরি (vendorId আসে টোকেন থেকে, তাই অন্য vendor-এর নামে session বানানো যায় না)
+app.post("/vendor/subscription/checkout", ...vendorOnly, async (req, res) => {
+  if (!stripe) return res.status(503).send({ message: "Payments are not configured" });
+  if (req.user.plan === "premium") {
+    return res.status(400).send({ message: "You are already on the Premium plan" });
+  }
+
+  try {
+    const session = await stripe.checkout.sessions.create({
+      mode: "subscription",
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: "usd",
+            unit_amount: PREMIUM_PRICE_CENTS,
+            recurring: { interval: "month" },
+            product_data: {
+              name: "PizzaHub Premium",
+              description: "Unlimited menu items, Premium badge and featured placement",
+            },
+          },
+        },
+      ],
+      customer_email: req.user.email,
+      metadata: { vendorId: req.user.id },
+      subscription_data: { metadata: { vendorId: req.user.id } },
+      success_url: `${process.env.AUTH_URL}/payment/success`,
+      cancel_url: `${process.env.AUTH_URL}/payment/cancel`,
+    });
+    res.send({ url: session.url });
+  } catch (err) {
+    console.error("Checkout session failed:", err);
+    res.status(500).send({ message: "Could not start checkout. Please try again." });
+  }
+});
+
+// Subscription বাতিল (প্ল্যান বদলায় webhook-এর পর)
+app.post("/vendor/subscription/cancel", ...vendorOnly, async (req, res) => {
+  if (!stripe) return res.status(503).send({ message: "Payments are not configured" });
+
+  const u = await users.findOne(
+    { _id: new ObjectId(req.user.id) },
+    { projection: { stripeSubscriptionId: 1 } }
+  );
+  if (!u?.stripeSubscriptionId) {
+    return res.status(400).send({ message: "No active subscription to cancel" });
+  }
+
+  try {
+    await stripe.subscriptions.cancel(u.stripeSubscriptionId);
+    res.send({ message: "Subscription cancelled. Your plan will switch to Free shortly." });
+  } catch (err) {
+    console.error("Cancel subscription failed:", err);
+    res.status(500).send({ message: "Could not cancel subscription" });
+  }
+});
+if (process.env.NODE_ENV !== "production") 
+  
+  
+  {
   app.listen(port, () => console.log(`Server on port ${port}`));
 }
 
