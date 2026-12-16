@@ -4,7 +4,7 @@ Express.js + MongoDB REST API for **PizzaHub**, a role-based pizza ordering plat
 
 - **Live API:** <https://pizzahub-server-gilt.vercel.app>
 - **Live site:** <https://pizzahub-client-teal.vercel.app>
-- **Client repo:** <আপনার client রিপোর লিংক>
+- **Client repo:** https://github.com/Kazidelwarhossain/pizzahub-client
 
 ## Tech Stack
 express, cors, dotenv, mongodb, jose (JWT verification), stripe
